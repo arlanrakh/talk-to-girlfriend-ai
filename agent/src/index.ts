@@ -30,6 +30,8 @@ ${pc.bold("Example prompts:")}
   ${pc.dim("• Read the last 5 messages from @username")}
   ${pc.dim("• What should I reply to her message about coffee?")}
   ${pc.dim("• Send 'Good morning beautiful ☀️' to @username")}
+  ${pc.dim("• Schedule 'Good morning sunshine ❤️' for tomorrow morning to @username")}
+  ${pc.dim("• Show scheduled messages for @username")}
   ${pc.dim("• AI-ify her message 'I miss you' in a flirty way")}
 `;
 

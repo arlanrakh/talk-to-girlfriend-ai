@@ -56,7 +56,8 @@ def json_serializer(obj):
 
 load_dotenv()
 
-TELEGRAM_API_ID = int(os.getenv("TELEGRAM_API_ID"))
+_api_id = os.getenv("TELEGRAM_API_ID")
+TELEGRAM_API_ID = int(_api_id) if _api_id and _api_id.strip().lstrip("-").isdigit() else None
 TELEGRAM_API_HASH = os.getenv("TELEGRAM_API_HASH")
 TELEGRAM_SESSION_NAME = os.getenv("TELEGRAM_SESSION_NAME")
 
@@ -65,12 +66,17 @@ SESSION_STRING = os.getenv("TELEGRAM_SESSION_STRING")
 
 mcp = FastMCP("telegram")
 
-if SESSION_STRING:
-    # Use the string session if available
-    client = TelegramClient(StringSession(SESSION_STRING), TELEGRAM_API_ID, TELEGRAM_API_HASH)
+if TELEGRAM_API_ID and TELEGRAM_API_HASH:
+    if SESSION_STRING:
+        # Use the string session if available
+        client = TelegramClient(StringSession(SESSION_STRING), TELEGRAM_API_ID, TELEGRAM_API_HASH)
+    else:
+        # Use file-based session
+        client = TelegramClient(
+            TELEGRAM_SESSION_NAME or "telegram_session", TELEGRAM_API_ID, TELEGRAM_API_HASH
+        )
 else:
-    # Use file-based session
-    client = TelegramClient(TELEGRAM_SESSION_NAME, TELEGRAM_API_ID, TELEGRAM_API_HASH)
+    client = None
 
 # Setup robust logging with both file and console output
 logger = logging.getLogger("telegram_mcp")
@@ -395,13 +401,14 @@ async def send_message(chat_id: Union[int, str], message: str) -> str:
 
 
 @mcp.tool(
-    annotations=ToolAnnotations(
-        title="Schedule Message", openWorldHint=True, destructiveHint=True
-    )
+    annotations=ToolAnnotations(title="Schedule Message", openWorldHint=True, destructiveHint=True)
 )
 @validate_id("chat_id")
 async def schedule_message(
-    chat_id: Union[int, str], message: str, minutes_from_now: int
+    chat_id: Union[int, str],
+    message: str,
+    minutes_from_now: Optional[int] = None,
+    schedule_at: Optional[str] = None,
 ) -> str:
     """
     Schedule a message to be sent at a future time.
@@ -409,21 +416,117 @@ async def schedule_message(
         chat_id: The ID or username of the chat.
         message: The message content to send.
         minutes_from_now: Number of minutes from now to send the message (min 1, max 525600 = 1 year).
+        schedule_at: Specific delivery time in ISO 8601 format (e.g. '2026-09-14T08:00:00').
     """
-    from datetime import datetime, timedelta
+    from datetime import datetime, timedelta, timezone
 
     try:
-        if minutes_from_now < 1:
-            return "Error: minutes_from_now must be at least 1"
-        if minutes_from_now > 525600:
-            return "Error: minutes_from_now cannot exceed 525600 (1 year)"
+        now_utc = datetime.now(timezone.utc)
+        if minutes_from_now is not None:
+            if minutes_from_now < 1:
+                return "Error: minutes_from_now must be at least 1"
+            if minutes_from_now > 525600:
+                return "Error: minutes_from_now cannot exceed 525600 (1 year)"
+            schedule_time = now_utc + timedelta(minutes=minutes_from_now)
+        elif schedule_at is not None:
+            try:
+                parsed_time = datetime.fromisoformat(schedule_at)
+                if parsed_time.tzinfo is None:
+                    parsed_time = parsed_time.astimezone()
+                schedule_time = parsed_time.astimezone(timezone.utc)
+            except Exception as pe:
+                return f"Error: Invalid schedule_at format ({pe}). Use ISO 8601 format."
+
+            if schedule_time <= now_utc:
+                return "Error: schedule_at must be in the future."
+        else:
+            return "Error: Either minutes_from_now or schedule_at must be provided."
 
         entity = await client.get_entity(chat_id)
-        schedule_time = datetime.now() + timedelta(minutes=minutes_from_now)
         await client.send_message(entity, message, schedule=schedule_time)
-        return f"Message scheduled for {schedule_time.strftime('%Y-%m-%d %H:%M:%S')}"
+        return f"Message scheduled for {schedule_time.strftime('%Y-%m-%d %H:%M:%S UTC')}"
     except Exception as e:
         return log_and_format_error("schedule_message", e, chat_id=chat_id)
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        title="Get Scheduled Messages", openWorldHint=True, readOnlyHint=True
+    )
+)
+@validate_id("chat_id")
+async def get_scheduled_messages(chat_id: Union[int, str]) -> str:
+    """
+    Get all pending scheduled messages for a chat.
+    Args:
+        chat_id: The ID or username of the chat.
+    """
+    try:
+        entity = await client.get_entity(chat_id)
+        messages = await client.get_messages(entity, scheduled=True)
+        if not messages:
+            return "No scheduled messages found for this chat."
+
+        formatted_msgs = []
+        for msg in messages:
+            scheduled_date = msg.date.strftime("%Y-%m-%d %H:%M:%S") if msg.date else "Unknown"
+            formatted_msgs.append(
+                f"ID: {msg.id} | Scheduled: {scheduled_date} | Text: {msg.message}"
+            )
+        return f"Found {len(messages)} scheduled message(s):\n" + "\n".join(formatted_msgs)
+    except Exception as e:
+        return log_and_format_error("get_scheduled_messages", e, chat_id=chat_id)
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        title="Cancel Scheduled Message", openWorldHint=True, destructiveHint=True
+    )
+)
+@validate_id("chat_id")
+async def cancel_scheduled_message(chat_id: Union[int, str], message_id: int) -> str:
+    """
+    Cancel (delete) a pending scheduled message before it is sent.
+    Args:
+        chat_id: The ID or username of the chat.
+        message_id: The ID of the scheduled message to cancel.
+    """
+    try:
+        entity = await client.get_entity(chat_id)
+        try:
+            await client(
+                functions.messages.DeleteScheduledMessagesRequest(peer=entity, id=[message_id])
+            )
+        except Exception:
+            await client.delete_messages(entity, [message_id], revoke=True)
+
+        return f"Scheduled message {message_id} successfully cancelled."
+    except Exception as e:
+        return log_and_format_error(
+            "cancel_scheduled_message", e, chat_id=chat_id, message_id=message_id
+        )
+
+
+@mcp.tool(
+    annotations=ToolAnnotations(
+        title="Send Chat Action", openWorldHint=True, destructiveHint=False
+    )
+)
+@validate_id("chat_id")
+async def send_chat_action(chat_id: Union[int, str], action: str = "typing") -> str:
+    """
+    Send a chat action status (e.g. typing indicator) to simulate human activity.
+    Args:
+        chat_id: The ID or username of the chat.
+        action: Type of action ('typing', 'record-audio', 'record-video', 'photo', 'document', 'cancel').
+    """
+    try:
+        entity = await client.get_entity(chat_id)
+        async with client.action(entity, action):
+            await asyncio.sleep(0.5)
+        return f"Chat action '{action}' sent successfully."
+    except Exception as e:
+        return log_and_format_error("send_chat_action", e, chat_id=chat_id, action=action)
 
 
 @mcp.tool(

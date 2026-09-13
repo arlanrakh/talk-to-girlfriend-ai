@@ -159,14 +159,23 @@ export const scheduleMessage = tool({
       .union([z.number(), z.string()])
       .describe("Chat ID (number) or username (string like '@username')"),
     message: z.string().min(1).max(4096).describe("Message text to send"),
-    minutes_from_now: z.number().min(1).max(525600).describe("Minutes from now to send (1-525600, max 1 year)"),
+    minutes_from_now: z
+      .number()
+      .min(1)
+      .max(525600)
+      .optional()
+      .describe("Minutes from now to send (1-525600, max 1 year)"),
+    schedule_at: z
+      .string()
+      .optional()
+      .describe("Specific ISO 8601 datetime to send at (e.g., '2026-09-14T08:00:00')"),
   }),
-  execute: async ({ chat_id, message, minutes_from_now }) => {
+  execute: async ({ chat_id, message, minutes_from_now, schedule_at }) => {
     const data = await telegramFetch<{ success: boolean; message_id: number; scheduled_for: string }>(
       `/chats/${chat_id}/schedule`,
       {
         method: "POST",
-        body: JSON.stringify({ message, minutes_from_now }),
+        body: JSON.stringify({ message, minutes_from_now, schedule_at }),
       }
     );
 
@@ -175,6 +184,74 @@ export const scheduleMessage = tool({
       messageId: data.message_id,
       scheduledFor: data.scheduled_for,
     };
+  },
+});
+
+export const getScheduledMessages = tool({
+  description: `Get all pending scheduled messages for a chat. Use this to check what messages are queued to be sent.`,
+  inputSchema: z.object({
+    chat_id: z
+      .union([z.number(), z.string()])
+      .describe("Chat ID (number) or username (string like '@username')"),
+  }),
+  execute: async ({ chat_id }) => {
+    const data = await telegramFetch<{ messages: Array<Message & { scheduled_for?: string }>; count: number }>(
+      `/chats/${chat_id}/scheduled`
+    );
+
+    const formatted = data.messages.map((msg) => ({
+      id: msg.id,
+      from: msg.sender_name,
+      text: msg.text,
+      scheduledFor: (msg as any).scheduled_for || msg.date,
+      hasMedia: msg.has_media,
+    }));
+
+    return { scheduledMessages: formatted, count: data.count };
+  },
+});
+
+export const cancelScheduledMessage = tool({
+  description: `Cancel and delete a pending scheduled message before it gets delivered.`,
+  inputSchema: z.object({
+    chat_id: z
+      .union([z.number(), z.string()])
+      .describe("Chat ID (number) or username (string like '@username')"),
+    message_id: z.number().describe("The ID of the scheduled message to cancel"),
+  }),
+  execute: async ({ chat_id, message_id }) => {
+    const data = await telegramFetch<{ success: boolean; message_id: number; status: string }>(
+      `/chats/${chat_id}/scheduled/${message_id}`,
+      {
+        method: "DELETE",
+      }
+    );
+
+    return data;
+  },
+});
+
+export const sendChatAction = tool({
+  description: `Send a chat status indicator such as 'typing' or 'record-audio' to make interactions feel natural.`,
+  inputSchema: z.object({
+    chat_id: z
+      .union([z.number(), z.string()])
+      .describe("Chat ID (number) or username (string like '@username')"),
+    action: z
+      .enum(["typing", "record-audio", "record-video", "photo", "document", "cancel"])
+      .default("typing")
+      .describe("Action to send (default: 'typing')"),
+  }),
+  execute: async ({ chat_id, action }) => {
+    const data = await telegramFetch<{ success: boolean; action: string }>(
+      `/chats/${chat_id}/typing`,
+      {
+        method: "POST",
+        body: JSON.stringify({ action }),
+      }
+    );
+
+    return data;
   },
 });
 
@@ -424,6 +501,9 @@ export const telegramTools = {
   getMessages,
   sendMessage,
   scheduleMessage,
+  getScheduledMessages,
+  cancelScheduledMessage,
+  sendChatAction,
   getChat,
   searchContacts,
   // History & Search

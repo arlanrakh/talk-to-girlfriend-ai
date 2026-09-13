@@ -89,6 +89,11 @@ Once running, interact with natural language:
 > Send "Hey, I was just thinking about you" to @her_username
 > Reply to her last message with something witty
 
+# Scheduling
+> Schedule "Good morning beautiful ☀️" for tomorrow at 8:00 AM
+> Show my scheduled messages with @her_username
+> Cancel scheduled message 123
+
 # Reactions
 > React to her last message with ❤️
 > Send a 🔥 reaction to message 123
@@ -165,6 +170,10 @@ This exposes 60+ Telegram tools including messaging, contacts, groups, channels,
 | `getChats` | List all conversations |
 | `getMessages` | Read messages from a chat |
 | `sendMessage` | Send a message |
+| `scheduleMessage` | Schedule a future message (minutes or ISO time) |
+| `getScheduledMessages` | List pending scheduled messages |
+| `cancelScheduledMessage` | Cancel/delete a scheduled message |
+| `sendChatAction` | Send typing indicator or audio action |
 | `getChat` | Get chat details |
 | `searchContacts` | Search contacts |
 
