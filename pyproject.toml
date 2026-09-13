@@ -25,7 +25,7 @@ requires-python = ">=3.10"
 dependencies = [
     "dotenv>=0.9.9",
     "httpx>=0.28.1",
-    "mcp[cli]>=1.8.0",
+    "mcp[cli]>=1.8.0,<2.0.0",
     "nest-asyncio>=1.6.0",
     "python-dotenv>=1.1.0",
     "python-json-logger>=3.3.0",
@@ -33,8 +33,8 @@ dependencies = [
 ]
 
 [project.urls]
-"Homepage" = "https://github.com/chigwell/telegram-mcp"
-"Bug Tracker" = "https://github.com/chigwell/telegram-mcp/issues"
+"Homepage" = "https://github.com/arlanrakh/talk-to-girlfriend-ai"
+"Bug Tracker" = "https://github.com/arlanrakh/talk-to-girlfriend-ai/issues"
 
 [tool.setuptools]
 py-modules = ["main", "session_string_generator"]
@@ -64,4 +64,6 @@ exclude = [
 dev = [
     "black>=25.9.0",
     "flake8>=7.3.0",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
 ]
